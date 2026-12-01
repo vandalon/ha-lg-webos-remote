@@ -145,6 +145,9 @@ dialog (restart required).
 | `volume_repeat_delay` | `400` | ms before the repeat starts |
 | `volume_repeat_ms` | `200` | ms between repeats |
 | `volume_repeat_steps` | `1` | Volume key presses per repeat |
+| `volume_entity` | the TV | The player whose volume and mute the volume and mute buttons change, for example the soundbar or receiver the TV sends its sound to over ARC. |
+| `volume_slider` | on with a `volume_entity` | One volume button that opens a full-screen volume slider (drag, mouse wheel or trackpad). Shows only when the volume player reports its level; otherwise you get volume - / +. Also a checkbox in the cogwheel. |
+| `button_rows` | standard rows | Which button sits in which row: a list of rows, each a list of button names (`vdown vup mute menu chdown chup recall guide keypad power back home play`), with `pad` for the touchpad. A button you leave out is not shown. Set it in the cogwheel or the card editor (drag the buttons) ("Button rows"). |
 | `side_port` | `8124` | Side channel port; `0` = never use it |
 
 ## Services
