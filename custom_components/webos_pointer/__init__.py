@@ -17,8 +17,6 @@ from pathlib import Path
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
-from homeassistant.components.frontend import add_extra_js_url
-from homeassistant.components.http import StaticPathConfig
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -27,6 +25,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
+from .frontend_serve import async_serve
 from .channels import sort_by_number, zap_scan
 
 _LOGGER = logging.getLogger(__name__)
@@ -157,9 +156,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    if hass.data.get(DOMAIN):  # everything below is registered once per run
+    if hass.data.get(DOMAIN):  # everything below is registered once per run (also when YADASH bundles it)
         return True
     hass.data[DOMAIN] = True
+    await async_setup_backend(hass, {**entry.data, **entry.options})   # side channel settings (options win; apply after a restart)
+    return True
+
+
+async def async_setup_backend(hass: HomeAssistant, conf: dict | None = None) -> None:
+    """Services, websocket commands, the card script and (optional) the side server. Also called by YADASH's bundle (no config entry,
+    no side server); it works with any LG TV of the core webostv integration and does nothing visible without one."""
+    conf = conf if conf is not None else {CONF_SIDE: False}
 
     async def move(call: ServiceCall) -> None:
         await _client(hass, call.data.get("entity_id")).move(call.data["dx"], call.data["dy"])
@@ -466,10 +473,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.services.async_register(DOMAIN, "move", move, schema=XY)
     hass.services.async_register(DOMAIN, "click", click, schema=CLICK)
     hass.services.async_register(DOMAIN, "scroll", scroll, schema=XY)
-    conf = {**entry.data, **entry.options}   # side channel settings (options win; apply after a restart)
     js = Path(__file__).parent / "frontend" / "webos-touchpad.js"
-    await hass.http.async_register_static_paths([StaticPathConfig(JS_URL, str(js), cache_headers=False)])
-    add_extra_js_url(hass, f"{JS_URL}?v={int(js.stat().st_mtime)}")   # mtime = cache buster, no dashboard resource needed
+    await async_serve(hass, [(JS_URL, js)])
     if conf.get(CONF_SIDE, True) and getattr(hass.http, "ssl_certificate", None):
         _start_side_server(hass, conf.get(CONF_PORT, 8124))
-    return True

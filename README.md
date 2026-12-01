@@ -119,9 +119,10 @@ dialog (restart required).
 | `side_padding` / `top_padding` / `bottom_padding` | `12` | Margins in px; `0` = none |
 | `screen_corners` | `true` | Bottom row follows rounded screen corners (iOS) |
 | `screen_radius` | built in | Corner radius in px: one number, or per screen size `{"402x874": 62}` |
-| `show_border` | `true` | `false` for use inside a pop-up or stack with its own frame |
+| `style` | `card` | `card`, `flat` (no border / shadow: a pop-up or stack with its own frame) or `transparent` (no background, see-through buttons: blends into a pop-up or blurred background; theme var `--remote-surface` sets the button colour). Legacy `show_border: false` = `flat` |
 | `settings_button` | `true` | Cogwheel with quick settings |
 | `haptics` | `true` | Vibrate on taps |
+| `keep_screen_on` | `true` | Keep the phone/tablet screen on while the card is shown and the device is on |
 | `pointer` / `air_pointer` | `true` | Pointer / gyro toggles |
 | `sources` | `true` | Source tiles |
 | `hide_sources` | `[]` | Source names to hide |
@@ -140,6 +141,10 @@ dialog (restart required).
 | `pointer_speed`, `pointer_invert_x/y` | `1`, `false` | Touch pointer |
 | `air_speed`, `air_invert_x/y`, `air_swap_axes`, `air_deadzone` | `1`, `false`, `false`, `1` | Gyro pointer (dead zone in °/s) |
 | `swipe_step` | `46` | px per arrow press |
+| `volume_repeat` | `true` | Hold volume - / + to keep stepping the volume until you let go |
+| `volume_repeat_delay` | `400` | ms before the repeat starts |
+| `volume_repeat_ms` | `200` | ms between repeats |
+| `volume_repeat_steps` | `1` | Volume key presses per repeat |
 | `side_port` | `8124` | Side channel port; `0` = never use it |
 
 ## Services
