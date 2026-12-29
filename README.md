@@ -1,13 +1,13 @@
 # LG webOS Remote
 
 [![Marketplace: Custom](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://hacs.xyz)
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.8%2B-41BDF5.svg)](https://www.home-assistant.io)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.2%2B-41BDF5.svg)](https://www.home-assistant.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 A Lovelace card plus a small integration that turns a phone into a remote for an LG webOS TV: touchpad, Magic Remote
 pointer, gyro ("air") pointer, source tiles, and Live TV controls with an editable channel list.
 
-It sits on top of the core `webostv` integration and reuses its connection. Nothing runs on the TV.
+It uses the core `webostv` integration's actions and opens a separate connection for pointer input. Nothing runs on the TV.
 
 ![LG webOS Remote](images/hero.png)
 
@@ -19,6 +19,8 @@ The stock media player card can't move the cursor, and the LG app is slow to ope
 from a dashboard pop-up and feels like the Magic Remote.
 
 ## Install
+
+Requires Home Assistant Core 2025.2.0 or later and the built-in LG webOS TV integration.
 
 **Marketplace (HA 2026.11+):** *Settings → Marketplace → ⋮ → Custom repositories*, add
 `https://github.com/vandalon/ha-lg-webos-remote` as type *Integration*, download, restart HA.
@@ -98,8 +100,8 @@ by a range like `800-999`). Holding a channel button on the card hides it too.
 ### Quick settings
 
 The cogwheel on the pad covers pointer/air speed, swipe step, haptics, tile rows and which tiles show in which order.
-Changes are written back to the card's config on the dashboard, so they apply to everyone. Admins only;
-`settings_button: false` hides it.
+Changes apply to your Home Assistant account in the current browser. Use the card editor to set shared defaults.
+`settings_button: false` hides the cogwheel. An administrator can edit, sort, clear or scan the shared channel list.
 
 ### Low-latency side channel
 

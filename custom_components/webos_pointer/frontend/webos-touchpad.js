@@ -257,12 +257,44 @@ function rowsEditor(host, layout, def, meta, onChange, st, buzz) {
   };
   draw();
 }
+const QUICK_OPTIONS = [
+  "pointer_speed", "air_speed", "swipe_step", "volume_repeat_delay", "volume_repeat_ms", "volume_repeat_steps",
+  "haptics", "tv_controls", "source_rows", "screen_radius", "source_order", "hide_sources", "volume_slider", "button_rows",
+];
 class WebosTouchpad extends HTMLElement {
   setConfig(c) {
     if (!c || !c.entity) throw new Error("entity (the LG webOS media player) is required");
-    if (this._raw && this._c && stableJson(c) === stableJson(this._raw)) return;   // the dashboard handing back what the cogwheel just saved: nothing to rebuild
-    this._raw = JSON.parse(JSON.stringify(c)); this._saved = JSON.parse(JSON.stringify(c));
-    this._merge(c); this._build();
+    const signature = stableJson(c);
+    if (signature === this._configSignature) return;
+    this._configSignature = signature;
+    this._base = JSON.parse(signature);
+    this._loadQuickSettings();
+  }
+  _quickKey() {
+    const user = this._hass?.user?.id;
+    return user && this._base ? "webosTouchpadSettings:" + JSON.stringify([user, location.pathname, this._configSignature]) : null;
+  }
+  _loadQuickSettings() {
+    this._quickStorageKey = this._quickKey();
+    const config = { ...this._base };
+    try {
+      const saved = this._quickStorageKey ? JSON.parse(this._ls(this._quickStorageKey)) : null;
+      if (saved) for (const key of QUICK_OPTIONS) {
+        if (saved[key] === null) delete config[key];
+        else if (Object.hasOwn(saved, key)) config[key] = saved[key];
+      }
+    } catch (e) {}   // unavailable storage or invalid saved preferences
+    this._raw = config;
+    this._merge(config);
+    this._build();
+  }
+  _saveQuickSettings() {
+    if (!this._quickStorageKey) return;
+    const saved = {};
+    for (const key of QUICK_OPTIONS) {
+      if (stableJson(this._raw[key]) !== stableJson(this._base[key])) saved[key] = this._raw[key] ?? null;
+    }
+    this._ls(this._quickStorageKey, JSON.stringify(saved));
   }
   _merge(c) {   // the card's options with their defaults
     this._c = { settings_button: true, pointer: true, air_pointer: true, sources: true, haptics: true, keep_screen_on: true, side_port: 8124, live_tv: true, tv_controls: "auto", channels: [], channel_sort: "manual", keypad: true, hdmi_inputs: 3, inputs: [], source_order: [], source_style: "tiles", source_colors: true, source_rows: 1, source_icons: {}, pointer_speed: 1, pointer_invert_x: false, pointer_invert_y: false, air_speed: 1, air_invert_x: false, air_invert_y: false, air_swap_axes: false, air_deadzone: 1, swipe_step: 46, height: "auto", pad_ratio: 1.3, hide_sources: [], ...c };
@@ -271,7 +303,11 @@ class WebosTouchpad extends HTMLElement {
       this._c = { ...this._c, source_icons: m };
     }
   }
-  set hass(h) { this._hass = h; this._refresh(); }
+  set hass(h) {
+    this._hass = h;
+    if (this._base && this._quickKey() !== this._quickStorageKey) this._loadQuickSettings();
+    else this._refresh();
+  }
   getCardSize() { return 6; }
   static getConfigElement() { return document.createElement("webos-touchpad-editor"); }
   static getStubConfig(hass) {
@@ -411,7 +447,7 @@ class WebosTouchpad extends HTMLElement {
       }
     };
     this._onHide = () => {
-      if (document.visibilityState === "hidden") { this._inputOff(); this._saveNow(); }
+      if (document.visibilityState === "hidden") { this._inputOff(); }
       else this._dropSide();
     };
     window.addEventListener("popup-card-closed", this._popupClosed);
@@ -446,11 +482,8 @@ class WebosTouchpad extends HTMLElement {
     window.removeEventListener("popup-card-closed", this._popupClosed);
     document.removeEventListener("visibilitychange", this._onHide);
     window.removeEventListener("pageshow", this._onHide);
-    this._saveNow();
   }
-  // Quick settings (the cogwheel on the pad, settings_button): they change the card's own options in the dashboard, saved when the panel
-  // closes (saving redraws the dashboard, which would close the panel). Needs an administrator. pointer / air / swipe = pointer_speed,
-  // air_speed, swipe_step; rows = source_rows; the tiles shown and their order = source_order (and hide_sources).
+  // Quick settings override the card's defaults for this account in this browser.
   _prefs(p) {
     const r = this._raw || {};
     if (p === undefined) return { radius: this._radiusOwn(), pointer: r.pointer_speed, air: r.air_speed, swipe: r.swipe_step, vdelay: r.volume_repeat_delay, vms: r.volume_repeat_ms, vsteps: r.volume_repeat_steps, haptics: r.haptics, tvc: r.tv_controls, rows: r.source_rows, apps: {}, order: [] };
@@ -470,7 +503,7 @@ class WebosTouchpad extends HTMLElement {
     }
     if (p.vslider !== undefined) n.volume_slider = p.vslider;   // volume slider button instead of volume - / +
     if (p.brows !== undefined) { if (p.brows === null) delete n.button_rows; else n.button_rows = p.brows; }   // button rows from the cogwheel (null = back to the standard rows)
-    this._raw = n; this._merge(n); if (p.brows) this._applyRows(); this._refresh(); this._saveSoon();
+    this._raw = n; this._merge(n); if (p.brows) this._applyRows(); this._refresh(); this._saveQuickSettings();
   }
   _tileRows() {   // every tile (shown first, in order, then the hidden ones); key = what source_order stores (HDMI tiles by "HDMI n", they keep it when the TV renames them)
     const st = withSources(this._c, this._st(), this._ls.bind(this)), names = learnedNames(this._c, this._ls.bind(this)), all = buildItems({ ...this._c, source_order: [], hide_sources: [] }, st, names), shown = buildItems(this._c, st, names);
@@ -574,27 +607,9 @@ class WebosTouchpad extends HTMLElement {
   }
   _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
   _say(t) { this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message: t }, bubbles: true, composed: true })); }
-  _saveSoon() { clearTimeout(this._saveT); this._unsaved = true; if (this._panelOn()) return; this._saveT = setTimeout(() => this._saveNow(), 700); }
-  _saveNow() { clearTimeout(this._saveT); if (!this._unsaved) return; this._unsaved = false; this._saveDashboard(); }
   _panelOn() { const b = this.shadowRoot && this.shadowRoot.querySelector("#prefs"); return !!(b && b.classList.contains("on")); }
-  async _saveDashboard() {   // write this card's options into the dashboard it is on (the card that had the options as last saved)
-    if (!this._isAdmin()) { this._say("Only an administrator can change the card's settings"); return; }
-    const conn = this._hass.connection, seg = (location.pathname.split("/")[1] || "").trim(), url = !seg || seg === "lovelace" ? null : seg;
-    try {
-      const conf = await conn.sendMessagePromise({ type: "lovelace/config", url_path: url, force: false });
-      const want = stableJson(this._saved || {}), hits = [];
-      const walk = o => { if (Array.isArray(o)) { o.forEach(walk); return; } if (!o || typeof o !== "object") return;
-        if (o.type === "custom:webos-touchpad" && o.entity === this._raw.entity) hits.push(o); Object.values(o).forEach(walk); };
-      walk(conf);
-      const same = hits.filter(h => stableJson(h) === want), target = same.length ? same : hits.length === 1 ? hits : [];
-      if (!target.length) { this._say("Could not find this card in the dashboard to save"); return; }
-      target.forEach(h => { Object.keys(h).forEach(k => delete h[k]); Object.assign(h, JSON.parse(JSON.stringify(this._raw))); });
-      await conn.sendMessagePromise({ type: "lovelace/config/save", url_path: url, config: conf });
-      this._saved = JSON.parse(JSON.stringify(this._raw));
-    } catch (e) { this._say("Saving the card's settings failed: " + (e && e.message || e)); }
-  }
   _prefsOpen(open) {
-    const box = this.shadowRoot.querySelector("#prefs"); box.classList.toggle("on", open); this.classList.toggle("pedit", open); if (!open) { this._saveNow(); return; }
+    const box = this.shadowRoot.querySelector("#prefs"); box.classList.toggle("on", open); this.classList.toggle("pedit", open); if (!open) return;
     const c = this._c;
     const row = (k, label, min, max, step, val, fmt) => `<label>${label}<span id="pv-${k}">${fmt(val)}</span><input type="range" data-pk="${k}" min="${min}" max="${max}" step="${step}" value="${val}"></label>`;
     const x1 = v => "x" + Number(v).toFixed(1), FMT = { pointer: x1, air: x1, swipe: v => v + " px", vdelay: v => v + " ms", vms: v => v + " ms", vsteps: v => String(v), rows: v => Number(v) ? String(v) : "all", radius: v => v + " px" };
@@ -615,7 +630,7 @@ class WebosTouchpad extends HTMLElement {
         (this._radiusOwn() !== null ? row("radius", `Screen corner for this phone (${screenKey()}): match the buttons below to the screen's curve`, 30, 80, 1, this._radius(), FMT.radius) : "") : "") +
       (rows.length && c.sources ? `<div class="psec">Sources</div>` + row("rows", "Rows of tiles", 0, 4, 1, nr, FMT.rows) +
         rows.map(r => `<div class="papp${r.vis ? "" : " off"}"><input type="checkbox" data-app="${esc(r.k)}" ${r.vis ? "checked" : ""}><span class="pname">${esc(r.name)}</span><span class="pdrag" title="Hold and drag to reorder"><ha-icon icon="mdi:drag-horizontal-variant"></ha-icon></span></div>`).join("") : "") +
-      (this._isAdmin() ? `<div class="pnote">Changes are saved in the card's settings on this dashboard, for everyone.</div>` : `<div class="pnote">Only an administrator can change the card's settings.</div>`);
+      `<div class="pnote">Settings apply to your account in this browser.</div>`;
     this._brSt = this._brSt || {};   // button rows: drag the buttons; the selection survives a redraw
     rowsEditor(box.querySelector("#brows"), Array.isArray(c.button_rows) && c.button_rows.length ? c.button_rows : DEFAULT_ROWS, DEFAULT_ROWS, btnMeta(this._sliderOn() && this._volLevel() !== null, (c.tv_controls || "auto") !== "never"), L => {
       const q = this._prefs(); q.brows = L; this._prefs(q);
@@ -659,7 +674,6 @@ class WebosTouchpad extends HTMLElement {
       };
     });
     box.querySelector(".pclose").onclick = () => this._prefsOpen(false);
-    if (!this._isAdmin()) box.querySelectorAll("input, .pdrag").forEach(x => { x.disabled = true; x.style.pointerEvents = "none"; x.style.opacity = ".5"; });
   }
 
   _stopHolds() { for (const stop of this._holdStops || []) stop(); this._stopChannelHold?.(); }
@@ -671,7 +685,7 @@ class WebosTouchpad extends HTMLElement {
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `
 <style>
-ha-card{${STYLE_CSS[cardStyle(c)]}padding:${Number(c.top_padding) >= 0 && c.top_padding !== "" && c.top_padding !== null && c.top_padding !== undefined ? Number(c.top_padding) : 12}px ${Number(c.side_padding) >= 0 && c.side_padding !== "" && c.side_padding !== null && c.side_padding !== undefined ? Number(c.side_padding) : 12}px ${Number(c.bottom_padding) >= 0 && c.bottom_padding !== "" && c.bottom_padding !== null && c.bottom_padding !== undefined ? Number(c.bottom_padding) : 12}px;display:flex;flex-direction:column;gap:10px;height:${c.height};box-sizing:border-box;overflow:hidden;position:relative;--ratio:${Number(c.pad_ratio) > 0 ? Number(c.pad_ratio) : 1.3}}
+ha-card{${STYLE_CSS[cardStyle(c)]}padding:${Number(c.top_padding) >= 0 && c.top_padding !== "" && c.top_padding !== null && c.top_padding !== undefined ? Number(c.top_padding) : 12}px ${Number(c.side_padding) >= 0 && c.side_padding !== "" && c.side_padding !== null && c.side_padding !== undefined ? Number(c.side_padding) : 12}px ${Number(c.bottom_padding) >= 0 && c.bottom_padding !== "" && c.bottom_padding !== null && c.bottom_padding !== undefined ? Number(c.bottom_padding) : 12}px;display:flex;flex-direction:column;gap:10px;box-sizing:border-box;overflow:hidden;position:relative;--ratio:${Number(c.pad_ratio) > 0 ? Number(c.pad_ratio) : 1.3}}
 ha-card.auto #pad,ha-card.auto #keys{flex:none;min-height:0;aspect-ratio:var(--ratio)}   /* height: auto = content-sized card, pad and keypad share one ratio-based box */
 button{cursor:pointer;-webkit-tap-highlight-color:transparent;border:0;color:var(--primary-text-color);font:500 13px var(--paper-font-body1_-_font-family,system-ui)}
 .src{display:grid;grid-template-columns:repeat(var(--cols,1),max-content);justify-content:start;align-content:start;gap:8px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;touch-action:pan-x pan-y;scrollbar-width:none;flex:0 0 auto}   /* source_rows lines, evenly filled; more tiles than fit scroll sideways, a whole page at a time */
@@ -725,7 +739,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent;border:0;color:var
 #vpop .n{position:absolute;left:0;right:0;top:14px;text-shadow:0 1px 4px #000;padding:0 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #vpop .v{position:absolute;left:0;right:0;bottom:16px;text-shadow:0 1px 5px #000;font-size:44px;font-variant-numeric:tabular-nums}
 </style>
-<ha-card class="${String(c.height).trim() === "auto" ? "auto" : ""}">
+<ha-card>
   <div id="chn"></div>
   <div class="src" id="src"></div>
   <div class="row" id="vrow">
@@ -763,6 +777,9 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent;border:0;color:var
   </div>
 </ha-card>`;
     const $ = s => this.shadowRoot.querySelector(s);
+    const card = $("ha-card"), height = String(c.height).trim();
+    card.style.height = CSS.supports("height", height) ? height : "auto";
+    card.classList.toggle("auto", card.style.height === "auto");
     this.shadowRoot.querySelectorAll("[data-k]").forEach(b => {
       const k = b.dataset.k;
       if (k !== "vup" && k !== "vdown") { b.onclick = () => { this._buzz(); this._send(k); }; return; }
@@ -896,7 +913,9 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent;border:0;color:var
       if (h.getAttribute("icon") !== ic) h.setAttribute("icon", ic);
       if (!vs) this._volClose(); else if (this._vp && this._vp.open && !this._vp.drag && Date.now() - (this._vp.last || 0) > 1500) this._vp.draw(lvl); }
     // live-TV controls
-    const live = !!st && st.attributes.app_id === "com.webos.app.livetv", mode = c.tv_controls || "auto";
+    const app = st?.attributes.app_id;
+    const live = app ? app === "com.webos.app.livetv" : st?.attributes.media_content_type === "channel";
+    const mode = c.tv_controls || "auto";
     const tvOn = mode === "always" || (mode !== "never" && mode !== false && live);
     $("#tv").classList.toggle("on", tvOn);
     $("#kpbtn").style.display = c.keypad === false ? "none" : "";
@@ -921,15 +940,15 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent;border:0;color:var
       const n = x => { const v = parseFloat(String(x.number || "").replace(",", ".")); return Number.isFinite(v) ? v : Infinity; };
       zl = zl.map((x, i) => [x, i]).sort((a, b) => n(a[0]) - n(b[0]) || a[1] - b[1]).map(x => x[0]);
     }
-    const zk = JSON.stringify(zl), zap = $("#zap");
+    const canEditChannels = this._isAdmin(), zk = JSON.stringify([zl, canEditChannels]), zap = $("#zap");
     if (zap.dataset.k !== zk) {
       this._stopChannelHold?.();
       zap.dataset.k = zk; zap.textContent = "";
       zl.forEach(z => {
-        const b = document.createElement("button"); b.title = z.name || String(z.number); if (z.own) b.title += " (hold to hide)";
+        const b = document.createElement("button"); b.title = z.name || String(z.number); if (z.own && canEditChannels) b.title += " (hold to hide)";
         b.innerHTML = (z.number ? "<b></b>" : "") + "<span></span>"; if (z.number) b.firstChild.textContent = z.number; b.lastChild.textContent = z.name || "";
         let hold = null, held = false;
-        if (z.own) {   // a long press hides a channel (it stays in your list, switched off)
+        if (z.own && canEditChannels) {   // a long press hides a channel (it stays in your list, switched off)
           const stop = () => { clearTimeout(hold); if (this._stopChannelHold === stop) this._stopChannelHold = null; };
           b.onpointerdown = e => {
             if (e.button || !e.isPrimary) return;
@@ -995,7 +1014,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent;border:0;color:var
     try { this._srv = await fetchChannels(this._hass, this._c.entity); this._refresh(); } catch (e) { this._srv = null; }
   }
   async _disableChannel(name, number) {   // switch a channel off: it stays in the list (turn it on again in the editor)
-    if (!this._srv) return;
+    if (!this._isAdmin() || !this._srv) return;
     this._srv.list = this._srv.list.map(x => x.name === name && (x.number || "") === number ? { ...x, enabled: false } : x); this._refresh();
     try { await this._hass.connection.sendMessagePromise({ type: "webos_pointer/set_channels", entity_id: this._c.entity, list: this._srv.list }); } catch (e) {}
   }
@@ -1282,7 +1301,7 @@ const LABELS = {
   bottom_padding: ["Bottom margin (px)", "Space below the last row of buttons; 0 = none."],
   screen_corners: ["Follow the screen's corners", "On a phone with rounded screen corners (iOS), when the bottom button row sits in the bottom corners of the screen (a pop-up), its outer buttons follow the screen's curve."],
   screen_radius: ["Screen corner radius (px)", "Usually leave empty: the card knows the iPhone screen sizes, and the cogwheel sets it for the phone you use. One number = for every screen; or per screen size, for example 402x874: 62."],
-  settings_button: ["Settings button", "A cogwheel on the touchpad with quick settings: pointer, motion and swipe speed, haptics, tile rows, which tiles show and their order. Changes are saved in these options (administrators only)."],
+  settings_button: ["Settings button", "A cogwheel on the touchpad with quick settings: pointer, motion and swipe speed, haptics, tile rows, which tiles show and their order. Changes apply to your account in this browser."],
   style: ["Card style", "Card = normal card. Flat = no border or shadow (for a pop-up or stack with its own frame). Transparent = no card background and see-through buttons, so the remote blends into a pop-up or blurred background."],
   pointer_speed: ["Touch pointer speed", "1 = default, lower = slower and more precise, higher = faster."],
   pointer_invert_x: ["Invert left / right", "Flip the horizontal direction of the touch pointer."],
