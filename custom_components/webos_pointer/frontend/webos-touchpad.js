@@ -270,11 +270,21 @@ class WebosTouchpad extends HTMLElement {
     this._base = JSON.parse(signature);
     this._loadQuickSettings();
   }
+  // A dashboard can opt in per card. It still supplies the current settings through setConfig.
+  set quickSettingsHost(host) {
+    if (host != null && host.readOnly !== true && typeof host.save !== "function") throw new TypeError("quickSettingsHost.save must be a function");
+    host = host ?? null;
+    if (this._quickSettingsHost === host) return;
+    this._quickSettingsHost = host;
+    if (this._base) this._loadQuickSettings();
+  }
   _quickKey() {
+    if (this._quickSettingsHost) return null;
     const user = this._hass?.user?.id;
     return user && this._base ? "webosTouchpadSettings:" + JSON.stringify([user, location.pathname, this._configSignature]) : null;
   }
   _loadQuickSettings() {
+    this._quickHostEdit = null;
     this._quickStorageKey = this._quickKey();
     const config = { ...this._base };
     try {
@@ -288,13 +298,33 @@ class WebosTouchpad extends HTMLElement {
     this._merge(config);
     this._build();
   }
-  _saveQuickSettings() {
-    if (!this._quickStorageKey) return;
-    const saved = {};
+  _saveQuickSettings(before) {
+    const host = this._quickSettingsHost;
+    if (!host && !this._quickStorageKey) return;
+    const base = host ? before : this._base, patch = {};
     for (const key of QUICK_OPTIONS) {
-      if (stableJson(this._raw[key]) !== stableJson(this._base[key])) saved[key] = this._raw[key] ?? null;
+      if (stableJson(this._raw[key]) !== stableJson(base[key])) patch[key] = this._raw[key] ?? null;
     }
-    this._ls(this._quickStorageKey, JSON.stringify(saved));
+    if (!host) {
+      this._ls(this._quickStorageKey, JSON.stringify(patch));
+      return;
+    }
+    if (!Object.keys(patch).length) return;
+    const config = this._base, edit = this._quickHostEdit = {};
+    const failed = () => {
+      if (this._quickSettingsHost === host && this._base === config) this._say("Could not save managed remote settings");
+    };
+    const restore = authoritative => {
+      if (this._quickHostEdit !== edit) return false;
+      // The host can restore even an unchanged server config, but only until the next edit or remount.
+      if (stableJson(authoritative) === this._configSignature) this._loadQuickSettings();
+      else this.setConfig(authoritative);
+      return true;
+    };
+    try {
+      // The host queues its writes and owns the target. Give it values without references into the card.
+      Promise.resolve(host.save(JSON.parse(JSON.stringify(patch)), restore)).catch(failed);
+    } catch (e) { failed(); }
   }
   _merge(c) {   // the card's options with their defaults
     this._c = { settings_button: true, pointer: true, air_pointer: true, sources: true, haptics: true, keep_screen_on: true, side_port: 8124, live_tv: true, tv_controls: "auto", channels: [], channel_sort: "manual", keypad: true, hdmi_inputs: 3, inputs: [], source_order: [], source_style: "tiles", source_colors: true, source_rows: 1, source_icons: {}, pointer_speed: 1, pointer_invert_x: false, pointer_invert_y: false, air_speed: 1, air_invert_x: false, air_invert_y: false, air_swap_axes: false, air_deadzone: 1, swipe_step: 46, height: "auto", pad_ratio: 1.3, hide_sources: [], ...c };
@@ -474,6 +504,7 @@ class WebosTouchpad extends HTMLElement {
   }
   _poll(on, fn) { clearInterval(this._cornT); this._cornT = on ? setInterval(fn, 600) : 0; }
   disconnectedCallback() {
+    this._quickHostEdit = null;
     this._gearWatch(false);
     this._poll(false);
     this._io?.disconnect(); this._io = null; this._onScreen = undefined;
@@ -487,7 +518,11 @@ class WebosTouchpad extends HTMLElement {
   _prefs(p) {
     const r = this._raw || {};
     if (p === undefined) return { radius: this._radiusOwn(), pointer: r.pointer_speed, air: r.air_speed, swipe: r.swipe_step, vdelay: r.volume_repeat_delay, vms: r.volume_repeat_ms, vsteps: r.volume_repeat_steps, haptics: r.haptics, tvc: r.tv_controls, rows: r.source_rows, apps: {}, order: [] };
-    const n = { ...r }, set = (k, v, dflt) => { if (v === undefined || v === null || v === dflt) delete n[k]; else n[k] = v; };
+    if (this._quickSettingsHost?.readOnly === true) return false;
+    const n = { ...r }, set = (k, v, dflt) => {
+      if (this._quickSettingsHost && v === r[k]) return;
+      if (v === undefined || v === null || v === dflt) delete n[k]; else n[k] = v;
+    };
     set("pointer_speed", p.pointer, 1); set("air_speed", p.air, 1); set("swipe_step", p.swipe, 46); set("volume_repeat_delay", p.vdelay, 400); set("volume_repeat_ms", p.vms, 200); set("volume_repeat_steps", p.vsteps, 1); set("haptics", p.haptics, true); set("tv_controls", p.tvc, "auto"); set("source_rows", p.rows);
     if (p.radius !== undefined && p.radius !== this._radiusOwn()) {   // per screen size (other phones keep theirs); null = automatic by model
       const m = r.screen_radius && typeof r.screen_radius === "object" ? { ...r.screen_radius } : {}, k = screenKey();
@@ -503,7 +538,7 @@ class WebosTouchpad extends HTMLElement {
     }
     if (p.vslider !== undefined) n.volume_slider = p.vslider;   // volume slider button instead of volume - / +
     if (p.brows !== undefined) { if (p.brows === null) delete n.button_rows; else n.button_rows = p.brows; }   // button rows from the cogwheel (null = back to the standard rows)
-    this._raw = n; this._merge(n); if (p.brows) this._applyRows(); this._refresh(); this._saveQuickSettings();
+    this._raw = n; this._merge(n); if (p.brows) this._applyRows(); this._refresh(); this._saveQuickSettings(r);
   }
   _tileRows() {   // every tile (shown first, in order, then the hidden ones); key = what source_order stores (HDMI tiles by "HDMI n", they keep it when the TV renames them)
     const st = withSources(this._c, this._st(), this._ls.bind(this)), names = learnedNames(this._c, this._ls.bind(this)), all = buildItems({ ...this._c, source_order: [], hide_sources: [] }, st, names), shown = buildItems(this._c, st, names);
@@ -523,7 +558,7 @@ class WebosTouchpad extends HTMLElement {
     strip.addEventListener("selectstart", e => { if (this._panelOn()) e.preventDefault(); });
     let busy = false;
     strip.addEventListener("pointerdown", e => {
-      if (busy || !this._panelOn() || e.button || e.isPrimary === false) return;
+      if (busy || !this.classList.contains("pedit") || e.button || e.isPrimary === false) return;
       const b = e.target.closest && e.target.closest("button[data-k]"); if (!b || b.parentElement !== strip) return;
       busy = true;
       const pid = e.pointerId, touch = e.pointerType !== "mouse", x0 = e.clientX, y0 = e.clientY, sl0 = strip.scrollLeft;
@@ -595,7 +630,7 @@ class WebosTouchpad extends HTMLElement {
         if (cur !== from) {
           order.forEach((t, n) => { strip.appendChild(t); t.style.gridRow = cells[n][0]; t.style.gridColumn = cells[n][1]; t.classList.toggle("pgs", cells[n][2]); });   // the tiles take the places of the list in their new order
           settle();
-          const keys = [...strip.querySelectorAll("button[data-k]")].map(t => t.dataset.k), rest = this._appRows().map(r => r.k).filter(k => !keys.includes(k));
+          const keys = [...strip.querySelectorAll("button[data-k]")].map(t => t.dataset.k), rest = this._tileRows().map(r => r.k).filter(k => !keys.includes(k));
           const q = this._prefs(); q.order = keys.concat(rest); this._prefs(q);
           const box = this.shadowRoot.querySelector("#prefs"), top = box.scrollTop; this._prefsOpen(true); box.scrollTop = top;
         }
@@ -609,12 +644,19 @@ class WebosTouchpad extends HTMLElement {
   _say(t) { this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message: t }, bubbles: true, composed: true })); }
   _panelOn() { const b = this.shadowRoot && this.shadowRoot.querySelector("#prefs"); return !!(b && b.classList.contains("on")); }
   _prefsOpen(open) {
-    const box = this.shadowRoot.querySelector("#prefs"); box.classList.toggle("on", open); this.classList.toggle("pedit", open); if (!open) return;
+    const box = this.shadowRoot.querySelector("#prefs"), readOnly = this._quickSettingsHost?.readOnly === true;
+    box.classList.toggle("on", open); this.classList.toggle("pedit", open && !readOnly); if (!open) return;
+    const header = `<div class="ph">Settings<button class="pclose" title="Close"><ha-icon icon="mdi:check"></ha-icon></button></div>`;
+    if (readOnly) {
+      box.innerHTML = header + `<div class="pnote">Only an administrator can change this managed remote's settings.</div>`;
+      box.querySelector(".pclose").onclick = () => this._prefsOpen(false);
+      return;
+    }
     const c = this._c;
     const row = (k, label, min, max, step, val, fmt) => `<label>${label}<span id="pv-${k}">${fmt(val)}</span><input type="range" data-pk="${k}" min="${min}" max="${max}" step="${step}" value="${val}"></label>`;
     const x1 = v => "x" + Number(v).toFixed(1), FMT = { pointer: x1, air: x1, swipe: v => v + " px", vdelay: v => v + " ms", vms: v => v + " ms", vsteps: v => String(v), rows: v => Number(v) ? String(v) : "all", radius: v => v + " px" };
     const rows = this._tileRows(), nr = Math.max(0, Math.floor(Number(c.source_rows))) || 0;
-    box.innerHTML = `<div class="ph">Settings<button class="pclose" title="Close"><ha-icon icon="mdi:check"></ha-icon></button></div>` +
+    box.innerHTML = header +
       (c.pointer ? row("pointer", "Pointer speed", 0.2, 4, 0.1, Number(c.pointer_speed) || 1, FMT.pointer) : "") +
       (c.pointer && c.air_pointer ? row("air", "Motion pointer speed", 0.2, 4, 0.1, Number(c.air_speed) || 1, FMT.air) : "") +
       row("swipe", "Swipe distance per arrow (lower = more sensitive)", 15, 120, 1, Number(c.swipe_step) || 46, FMT.swipe) +
@@ -630,7 +672,8 @@ class WebosTouchpad extends HTMLElement {
         (this._radiusOwn() !== null ? row("radius", `Screen corner for this phone (${screenKey()}): match the buttons below to the screen's curve`, 30, 80, 1, this._radius(), FMT.radius) : "") : "") +
       (rows.length && c.sources ? `<div class="psec">Sources</div>` + row("rows", "Rows of tiles", 0, 4, 1, nr, FMT.rows) +
         rows.map(r => `<div class="papp${r.vis ? "" : " off"}"><input type="checkbox" data-app="${esc(r.k)}" ${r.vis ? "checked" : ""}><span class="pname">${esc(r.name)}</span><span class="pdrag" title="Hold and drag to reorder"><ha-icon icon="mdi:drag-horizontal-variant"></ha-icon></span></div>`).join("") : "") +
-      `<div class="pnote">Settings apply to your account in this browser.</div>`;
+      (this._quickSettingsHost ? `<div class="pnote">Settings are managed by this dashboard.</div>` :
+        `<div class="pnote">Settings apply to your account in this browser.</div>`);
     this._brSt = this._brSt || {};   // button rows: drag the buttons; the selection survives a redraw
     rowsEditor(box.querySelector("#brows"), Array.isArray(c.button_rows) && c.button_rows.length ? c.button_rows : DEFAULT_ROWS, DEFAULT_ROWS, btnMeta(this._sliderOn() && this._volLevel() !== null, (c.tv_controls || "auto") !== "never"), L => {
       const q = this._prefs(); q.brows = L; this._prefs(q);
@@ -668,7 +711,13 @@ class WebosTouchpad extends HTMLElement {
         let off = 0; if (s.to > s.i) for (let k = s.i + 1; k <= s.to; k++) off += s.h[k] + GAP; else for (let k = s.to; k < s.i; k++) off -= s.h[k] + GAP;
         rowEl.style.transition = "transform .22s " + EASE; rowEl.style.transform = "translateY(" + off + "px) scale(1)";
         setTimeout(() => {
-          if (s.to !== s.i) { const ks = this._tileRows().map(r => r.k), [it] = ks.splice(s.i, 1); ks.splice(s.to, 0, it); const q = this._prefs(); q.order = ks; this._prefs(q); }
+          if (s.to !== s.i) {
+            // A visibility toggle can reorder _tileRows() while the settings list keeps its DOM order.
+            const keys = apps.map(row => row.querySelector("input[data-app]").dataset.app);
+            const [key] = keys.splice(s.i, 1);
+            keys.splice(s.to, 0, key);
+            const q = this._prefs(); q.order = keys; this._prefs(q);
+          }
           const top = box.scrollTop; this._prefsOpen(true); box.scrollTop = top;
         }, 240);
       };
