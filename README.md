@@ -1,6 +1,6 @@
 # LG webOS Remote
 
-[![Marketplace: Custom](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://hacs.xyz)
+[![Marketplace: Listed](https://img.shields.io/badge/Marketplace-Listed-41BDF5.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=vandalon&repository=ha-lg-webos-remote&category=integration)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.2%2B-41BDF5.svg)](https://www.home-assistant.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -22,12 +22,14 @@ from a dashboard pop-up and feels like the Magic Remote.
 
 Requires Home Assistant Core 2025.2.0 or later and the built-in LG webOS TV integration.
 
-**Marketplace (HA 2026.11+):** *Settings → Marketplace → ⋮ → Custom repositories*, add
-`https://github.com/vandalon/ha-lg-webos-remote` as type *Integration*, download, restart HA.
+**Marketplace (HA 2026.11+):** Open *Settings → Marketplace*, search for **LG webOS Remote**,
+open the integration, select *Install*, and restart Home Assistant if prompted.
 
 [![Open in Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=vandalon&repository=ha-lg-webos-remote&category=integration)
 
-**Older HA:** same steps in HACS (sidebar).
+**Older HA:** Open HACS in the sidebar, search for **LG webOS Remote**, download it, and restart Home Assistant.
+
+If the newly listed repository does not appear yet, wait for the catalog to refresh. No custom repository is required.
 
 **Manual:** copy `custom_components/webos_pointer` into `config/custom_components/` and restart.
 
